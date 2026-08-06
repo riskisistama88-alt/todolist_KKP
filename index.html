@@ -517,6 +517,10 @@
                 <i>📈</i>
                 <span>Laporan</span>
             </div>
+            <div class="menu-item" onclick="openSettingsModal()">
+                <i>⚙️</i>
+                <span>Pengaturan Cloud</span>
+            </div>
         </div>
         
         <button class="logout-btn">Logout</button>
@@ -528,6 +532,10 @@
         <div class="header">
             <h1>DASHBOARD</h1>
             <div class="user-info">
+                <span id="cloudBadge" style="background: #34495e; padding: 6px 14px; border-radius: 20px; font-size: 12px; margin-right: 10px; cursor: pointer; display: flex; align-items: center; gap: 6px;" onclick="openSettingsModal()">
+                    <span id="cloudBadgeDot" style="width: 8px; height: 8px; border-radius: 50%; background: #95a5a6; display: inline-block;"></span>
+                    <span id="cloudBadgeText">Local Storage</span>
+                </span>
                 <div class="user-avatar">A</div>
                 <span>ADMIN</span>
             </div>
@@ -857,6 +865,31 @@
         </div>
     </div>
 
+    <!-- Modal Settings / GAS URL -->
+    <div id="settingsModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Pengaturan Sync Google Apps Script</h3>
+                <button class="close-btn" onclick="closeSettingsModal()">×</button>
+            </div>
+            <div class="form-group">
+                <label>URL Google Apps Script (GAS Web App URL)</label>
+                <input type="text" id="gasUrlInput" placeholder="https://script.google.com/macros/s/.../exec">
+                <small style="color: #7f8c8d; display: block; margin-top: 6px; line-height: 1.4;">
+                    Tempelkan URL Web App dari Google Apps Script untuk menyimpan & mensinkronkan data To-Do List ke Google Sheets secara online. Kosongkan jika hanya ingin menggunakan <strong>Local Storage</strong>.
+                </small>
+            </div>
+            <div style="background: #e8f4fc; padding: 12px 15px; border-radius: 5px; font-size: 13px; color: #2980b9; margin-bottom: 20px;">
+                💡 <strong>Status Penyimpanan:</strong> <span id="gasSyncStatus">Local Storage</span>
+            </div>
+            <div class="modal-footer" style="flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="btn-cancel" onclick="closeSettingsModal()">Batal</button>
+                <button type="button" class="add-btn" style="background: #e67e22;" onclick="syncAllToCloud()">☁️ Sync Semua ke Cloud</button>
+                <button type="button" class="btn-save" onclick="saveSettings()">Simpan Config</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         // Data Structure
         let tasks = [];
@@ -865,6 +898,7 @@
         // Initialize
         document.addEventListener('DOMContentLoaded', function() {
             loadFromLocalStorage();
+            initCloudSync();
             renderDashboard();
             renderAllTasks();
             
@@ -896,6 +930,7 @@
             }
 
             saveToLocalStorage();
+            if (GAS_URL) syncTaskToGAS(task, 'save');
             closeModal();
             renderDashboard();
             renderAllTasks();
@@ -1242,11 +1277,136 @@
             }
         }
 
+        // --- GOOGLE APPS SCRIPT (CLOUD SYNC) LOGIC ---
+        let GAS_URL = localStorage.getItem('gas_url') || '';
+
+        function initCloudSync() {
+            updateCloudBadge();
+            if (GAS_URL) {
+                fetchFromGAS();
+            }
+        }
+
+        function updateCloudBadge() {
+            const badgeText = document.getElementById('cloudBadgeText');
+            const badgeDot = document.getElementById('cloudBadgeDot');
+            const statusText = document.getElementById('gasSyncStatus');
+            const input = document.getElementById('gasUrlInput');
+
+            if (input) input.value = GAS_URL;
+
+            if (GAS_URL) {
+                if (badgeText) badgeText.textContent = 'Google Sheets (Online)';
+                if (badgeDot) badgeDot.style.background = '#2ecc71';
+                if (statusText) statusText.textContent = 'Google Sheets Online (Terhubung)';
+            } else {
+                if (badgeText) badgeText.textContent = 'Local Storage';
+                if (badgeDot) badgeDot.style.background = '#95a5a6';
+                if (statusText) statusText.textContent = 'Local Storage (Browser Lokal)';
+            }
+        }
+
+        function openSettingsModal() {
+            document.getElementById('gasUrlInput').value = GAS_URL;
+            updateCloudBadge();
+            document.getElementById('settingsModal').classList.add('show');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settingsModal').classList.remove('show');
+        }
+
+        function saveSettings() {
+            const inputVal = document.getElementById('gasUrlInput').value.trim();
+            GAS_URL = inputVal;
+            localStorage.setItem('gas_url', GAS_URL);
+            updateCloudBadge();
+            closeSettingsModal();
+
+            if (GAS_URL) {
+                alert('URL Google Apps Script berhasil disimpan! Mengambil data dari Google Sheets...');
+                fetchFromGAS();
+            } else {
+                alert('Menggunakan Local Storage browser.');
+            }
+        }
+
+        async function fetchFromGAS() {
+            if (!GAS_URL) return;
+            
+            const badgeText = document.getElementById('cloudBadgeText');
+            if (badgeText) badgeText.textContent = 'Syncing...';
+
+            try {
+                const res = await fetch(GAS_URL);
+                const json = await res.json();
+                
+                if (json.status === 'success' && Array.isArray(json.data)) {
+                    tasks = json.data;
+                    saveToLocalStorage();
+                    renderDashboard();
+                    renderAllTasks();
+                    if (document.getElementById('reportsPage').style.display !== 'none') {
+                        renderReports();
+                    }
+                    if (badgeText) badgeText.textContent = 'Google Sheets (Online)';
+                } else {
+                    console.warn('GAS fetch response:', json);
+                    if (badgeText) badgeText.textContent = 'GAS Response Error';
+                }
+            } catch (err) {
+                console.error('Gagal mengambil data dari GAS:', err);
+                if (badgeText) badgeText.textContent = 'Offline / GAS Error';
+            }
+        }
+
+        async function syncTaskToGAS(task, action = 'save') {
+            if (!GAS_URL) return;
+            
+            try {
+                await fetch(GAS_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: action, task: task, id: task.id })
+                });
+            } catch (err) {
+                console.error('Gagal mengirim data ke GAS:', err);
+            }
+        }
+
+        async function syncAllToCloud() {
+            if (!GAS_URL) {
+                alert('Masukkan URL Google Apps Script terlebih dahulu!');
+                return;
+            }
+            
+            if (!confirm('Apakah Anda yakin ingin menimpa data Google Sheets dengan seluruh data dari browser lokal ini?')) {
+                return;
+            }
+
+            try {
+                const res = await fetch(GAS_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'syncAll', tasks: tasks })
+                });
+                const json = await res.json();
+                alert(json.message || 'Sinkronisasi berhasil!');
+                fetchFromGAS();
+            } catch (err) {
+                alert('Gagal melakukan sinkronisasi: ' + err.toString());
+            }
+        }
+
         // Close modal when clicking outside
         window.onclick = function(event) {
-            const modal = document.getElementById('taskModal');
-            if (event.target === modal) {
+            const taskModal = document.getElementById('taskModal');
+            const settingsModal = document.getElementById('settingsModal');
+            if (event.target === taskModal) {
                 closeModal();
+            }
+            if (event.target === settingsModal) {
+                closeSettingsModal();
             }
         }
     </script>
