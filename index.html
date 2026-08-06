@@ -1278,7 +1278,8 @@
         }
 
         // --- GOOGLE APPS SCRIPT (CLOUD SYNC) LOGIC ---
-        let GAS_URL = localStorage.getItem('gas_url') || '';
+        const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbw8tUQ8PXdS85d_hf7q6vR8GtqZEu0gRs38CcrV_68tps5fX43nfc2vBuIGFqxBo2-N/exec';
+        let GAS_URL = localStorage.getItem('gas_url') !== null ? localStorage.getItem('gas_url') : DEFAULT_GAS_URL;
 
         function initCloudSync() {
             updateCloudBadge();
